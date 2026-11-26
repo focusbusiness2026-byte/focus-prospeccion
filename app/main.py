@@ -831,7 +831,6 @@ templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
 
 def _template(request: Request, name: str, **context):
     context.setdefault("portal_asset_version", portal_build_id())
-    context.setdefault("context_help_enabled", get_settings().app_env == "production")
     response = templates.TemplateResponse(request=request, name=name, context=context)
     response.headers["Cache-Control"] = "no-store"
     if not request.cookies.get(CSRF_COOKIE):
