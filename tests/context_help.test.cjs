@@ -17,8 +17,10 @@ for (const hostname of ['localhost','prospeccion.focusbusinesslab.es','focus-pro
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../app/static/context-help.js'),'utf8'),{document,window:{addEventListener(type,fn){listeners[type]=fn;}},location:{hostname,hash:'#sources'},CSS:{escape:value=>value},Event:class{},setTimeout});
   const frame=created.find(element=>element.tag==='iframe');
   const message=(origin,contextId)=>listeners.message({origin,source:frame.contentWindow,data:{type:'focus-help-apply',contextId,updates:[{field:'target_city',value:'Barcelona'},{field:'enabled',value:'true'}]}});
-  message('https://untrusted.example','account-2');assert.equal(input.value,'Madrid');
-  message(helpOrigin,'account-1');assert.equal(input.value,'Madrid');
-  listeners.message({origin:helpOrigin,source:{},data:{type:'focus-help-apply',contextId:'account-2',updates:[{field:'target_city',value:'Wrong'}]}});assert.equal(input.value,'Madrid');
-  message(helpOrigin,'account-2');assert.equal(input.value,'Barcelona');
+  message('https://untrusted.example','account-2:filters');assert.equal(input.value,'Madrid');
+  message(helpOrigin,'account-1:filters');assert.equal(input.value,'Madrid');
+  listeners.message({origin:helpOrigin,source:{},data:{type:'focus-help-apply',contextId:'account-2:filters',updates:[{field:'target_city',value:'Wrong'}]}});assert.equal(input.value,'Madrid');
+  message(helpOrigin,'account-2:guide');assert.equal(input.value,'Madrid');
+  input.disabled=true;message(helpOrigin,'account-2:filters');assert.equal(input.value,'Madrid');
+  input.disabled=false;message(helpOrigin,'account-2:filters');assert.equal(input.value,'Barcelona');
 });
