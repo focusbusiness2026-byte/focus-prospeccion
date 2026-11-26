@@ -768,5 +768,6 @@
     document.querySelector('#warmup-action-form [name="scheduled_date"]').value=new Date(Date.now()+86400000).toISOString().slice(0,10);document.querySelector('#refresh')?.addEventListener('click',loadDashboard);document.querySelector('#refresh-top').addEventListener('click',loadDashboard);document.querySelector('#close-dialog').addEventListener('click',()=>dialog.close());dialog.addEventListener('click',e=>{if(e.target===dialog)dialog.close();});document.querySelector('#logout').addEventListener('click',async()=>{const r=await fetch('/auth/logout',{method:'POST',headers:headers()}),d=await r.json();location.assign(d.redirect||'/');});showView(location.hash.slice(1)||'dashboard');loadDashboard().finally(()=>setTimeout(finishPortalBoot,280));
   </script>
   <script src="/static/prospecting-guide.js?v={{ portal_asset_version }}" defer></script>
+  {% if context_help_enabled %}<link rel="stylesheet" href="/static/context-help.css?v={{ portal_asset_version }}"><script src="/static/context-help.js?v={{ portal_asset_version }}" defer></script>{% endif %}
 </body>
 </html>

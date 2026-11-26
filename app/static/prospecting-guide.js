@@ -439,7 +439,8 @@
     const button = event.target.closest('[data-intake-field]');
     if (!button || busy) return;
     const field = intakeFields.get(button.dataset.intakeField);
-    $('#guide-intake form')?.remove();
+    if (document.querySelector('.local-context-trigger')) button.closest('.guide-field').querySelector('form')?.remove();
+    else $('#guide-intake form')?.remove();
     const form = document.createElement('form');
     form.innerHTML = '<label>Editar ' + esc(field.label) + '<textarea maxlength="4000" rows="2"></textarea></label>' +
       '<div class="actions"><button class="primary" type="submit">Guardar</button><button type="button">Cancelar</button></div>';
