@@ -114,7 +114,9 @@ class Criteria(BaseModel):
     sectors: list[str] = Field(max_length=12)
     target_countries: list[str] = Field(max_length=12)
     target_city: str = Field(max_length=200)
-    target_region: str = Field(max_length=200)
+    # Onboarding includes geographic priorities and conditions, not just a label.
+    # Preserve that context when seeding the conversation and reviewing criteria.
+    target_region: str = Field(max_length=2000)
     client_types: list[str] = Field(max_length=12)
     ideal_company_size: str = Field(max_length=500)
     minimum_budget: str = Field(max_length=200)

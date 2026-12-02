@@ -72,6 +72,54 @@ def fake_reasoner(context):
     }
 
 
+def test_guide_preserves_detailed_onboarding_region_when_starting_and_restoring(monkeypatch):
+    # Onboarding allows territory plus qualification details in this field.
+    # It must reach the reasoner intact rather than fail before the first turn.
+    region = (("España. Priorizar dos regiones sin excluir el resto del país. "
+               "Identificar equipos de marketing con decisión de producción local. ") * 3).strip()
+    assert 200 < len(region) < 2000
+    sheets = TestSheets()
+    sheets.source = OnboardingSource.from_sheet_record({
+        **sheets.source.raw_form, "Región objetivo": region,
+    })
+    original_form = dict(sheets.source.raw_form)
+    contexts = []
+
+    def reasoner(context):
+        contexts.append(context)
+        return fake_reasoner(context)
+
+    service = TargetingGuide(portal_guide.GuideStore(sheets), reasoner)
+    monkeypatch.setattr(portal_guide, "get_settings", lambda: SimpleNamespace(google_sheets_enabled=True))
+    monkeypatch.setattr(portal_guide, "SheetStore", lambda _: sheets)
+    monkeypatch.setattr(portal_guide, "_load_service", lambda: service)
+    monkeypatch.setitem(main.app.dependency_overrides, require_identity,
+                        lambda: Identity(OWNER, "Cliente", "test"))
+    client = TestClient(main.app)
+    client.cookies.set("focus_csrf", "test-csrf")
+    url = f"/api/intelligence/{RECORD}/guide"
+    request_id = str(uuid4())
+    response = client.post(url + "/sessions", headers={"X-CSRF-Token": "test-csrf"},
+                           json={"request_id": request_id})
+    assert response.status_code == 200, response.text
+    session = response.json()
+    assert session["state"] == "draft" and session["version"] == 1
+    assert session["turn"]["question"]
+    assert contexts[0]["profile"]["targeting"]["target_region"] == region
+    assert contexts[0]["criteria"]["target_region"] == region
+    assert session["criteria"]["target_region"] == region
+    # The same request retrieves the saved turn without another billable call.
+    replay = client.post(url + "/sessions", headers={"X-CSRF-Token": "test-csrf"},
+                         json={"request_id": request_id})
+    assert replay.status_code == 200 and replay.json()["id"] == session["id"]
+    assert len(contexts) == 1
+    service = TargetingGuide(portal_guide.GuideStore(sheets), reasoner)
+    restored = client.get(url).raise_for_status().json()["session"]
+    assert restored["criteria"]["target_region"] == region
+    assert sheets.source.raw_form == original_form
+    assert sheets.saved == []
+
+
 def test_guide_preserves_original_sheets_and_isolates_authenticated_answers(monkeypatch):
     sheets = TestSheets()
     service = TargetingGuide(portal_guide.GuideStore(sheets), fake_reasoner)
