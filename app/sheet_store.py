@@ -1202,7 +1202,7 @@ class SheetStore:
     def prospect_feedback_rows(self, email: str, onboarding_id: str) -> list[dict]:
         """Read only the fields used to learn from CRM decisions, excluding dossiers."""
         table = f"'{self.settings.google_sheet_tab}'"
-        ranges = ("A2:B1000", "H2:H1000", "W2:Y1000", "AG2:AG1000", "AO2:AP1000")
+        ranges = ("A2:B", "H2:H", "W2:Y", "AG2:AG", "AO2:AP")
         identifiers, sectors, states, found, markets = [self._get(f"{table}!{columns}") for columns in ranges]
         normalized = email.strip().casefold()
         result = []
@@ -1223,7 +1223,8 @@ class SheetStore:
         return result
 
     def recent_prospects(self, email: str | None, limit: int = 50) -> list[dict]:
-        rows = self._get(f"'{self.settings.google_sheet_tab}'!A2:AT1000")
+        # Sheets appends keep growing; filter the complete table before limiting a client.
+        rows = self._get(f"'{self.settings.google_sheet_tab}'!A2:AT")
         if email:
             normalized = email.strip().lower()
             rows = [row for row in rows if len(row) > 1 and str(row[1]).strip().lower() == normalized]
@@ -1238,7 +1239,7 @@ class SheetStore:
 
     def delete_prospect(self, execution_id: str) -> dict:
         """Delete one exact prospect row. Callers must enforce administrator authorization."""
-        rows = self._get(f"'{self.settings.google_sheet_tab}'!A2:AT1000")
+        rows = self._get(f"'{self.settings.google_sheet_tab}'!A2:AT")
         matches = [
             (row_number, row)
             for row_number, row in enumerate(rows, start=2)
@@ -1337,7 +1338,7 @@ class SheetStore:
         return output
 
     def prospect_metrics(self, email: str | None) -> dict:
-        rows = self._get(f"'{self.settings.google_sheet_tab}'!A2:Y1000")
+        rows = self._get(f"'{self.settings.google_sheet_tab}'!A2:Y")
         if email:
             normalized = email.strip().casefold()
             rows = [row for row in rows if len(row) > 1 and str(row[1]).strip().casefold() == normalized]
@@ -1358,7 +1359,7 @@ class SheetStore:
         if not raw_status or len(raw_status) > 40 or any(character in raw_status for character in "<>\r\n\t"):
             raise ValueError("Estado Kanban no válido")
         status = normalized_kanban_status(raw_status)
-        rows = self._get(f"'{self.settings.google_sheet_tab}'!A2:AT1000")
+        rows = self._get(f"'{self.settings.google_sheet_tab}'!A2:AT")
         normalized_email = email.strip().lower()
         for row_number, row in enumerate(rows, start=2):
             padded = row + [""] * (len(PROSPECT_HEADERS) - len(row))
@@ -1389,7 +1390,7 @@ class SheetStore:
         warmup_approval: str,
         is_admin: bool = False,
     ) -> dict:
-        rows = self._get(f"'{self.settings.google_sheet_tab}'!A2:AT1000")
+        rows = self._get(f"'{self.settings.google_sheet_tab}'!A2:AT")
         normalized_email = email.strip().lower()
         for row_number, row in enumerate(rows, start=2):
             padded = row + [""] * (len(PROSPECT_HEADERS) - len(row))
@@ -1424,7 +1425,7 @@ class SheetStore:
 
         return {
             company_dedupe_key({"commercial_name": row[3], "website": row[4], "city": row[9]})
-            for row in self._get(f"'{self.settings.google_sheet_tab}'!A2:Y1000")
+            for row in self._get(f"'{self.settings.google_sheet_tab}'!A2:Y")
             if len(row) > 24 and row[24] == onboarding_id
         }
 

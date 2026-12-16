@@ -727,11 +727,11 @@ def test_crm_feedback_uses_narrow_columns_and_keeps_client_scope():
         rows.append(row)
 
     column_ranges = {
-        "'Prospeccion'!A2:B1000": (0, 2),
-        "'Prospeccion'!H2:H1000": (7, 8),
-        "'Prospeccion'!W2:Y1000": (22, 25),
-        "'Prospeccion'!AG2:AG1000": (32, 33),
-        "'Prospeccion'!AO2:AP1000": (40, 42),
+        "'Prospeccion'!A2:B": (0, 2),
+        "'Prospeccion'!H2:H": (7, 8),
+        "'Prospeccion'!W2:Y": (22, 25),
+        "'Prospeccion'!AG2:AG": (32, 33),
+        "'Prospeccion'!AO2:AP": (40, 42),
     }
 
     class FeedbackStore(FakeStore):
