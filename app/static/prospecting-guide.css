@@ -22,6 +22,9 @@
 .guide-field form{margin-top:10px}
 .guide-field form label{margin-bottom:8px}
 .guide-field textarea,#guide-additional{min-height:65px}
+.guide-field textarea{width:100%;box-sizing:border-box;resize:vertical}
+.guide-field [data-intake-save]{overflow-wrap:anywhere;font-size:14px}
+#guide-edit-profile{margin:4px 0 8px}
 #guide-additional{margin-bottom:10px}
 #guide-execution{border-top:1px solid var(--line);margin-top:20px;padding-top:16px}
 #guide-schedule-form{margin:12px 0}

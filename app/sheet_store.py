@@ -151,6 +151,10 @@ class ScrapeQuotaExceeded(PermissionError):
     """The current client has exhausted the Sheets-backed scrape allowance."""
 
 
+class OnboardingEditConflict(ValueError):
+    """The selected field or record changed after the editor was opened."""
+
+
 class SheetStore:
     def __init__(self, settings: Settings | None = None):
         self.settings = settings or get_settings()
@@ -946,6 +950,60 @@ class SheetStore:
             (source for source in self.onboarding_sources(email=email) if source.record_id == normalized_id),
             None,
         )
+
+    def update_onboarding_field(self, record_id: str, field: str, before: str, value: str,
+                                *, owner_email: str) -> OnboardingSource:
+        from app.prospecting_guide import INTAKE_EDITABLE
+
+        if field not in INTAKE_EDITABLE:
+            raise PermissionError("Este dato no se puede cambiar desde la ficha")
+        if len(value) > 50000:
+            raise ValueError("El campo admite como máximo 50.000 caracteres")
+        table = f"'{self.settings.google_onboarding_tab}'"
+        rows = self._get(f"{table}!A1:ZZ")
+        headers = [str(item).strip() for item in rows[0]] if rows else []
+        if headers.count("ID registro") != 1 or headers.count(field) != 1:
+            raise OnboardingEditConflict("No se encontró una columna única para este dato. Recarga la ficha.")
+        id_column, column = headers.index("ID registro"), headers.index(field)
+        matches = [(number, row) for number, row in enumerate(rows[1:], 2)
+                   if id_column < len(row) and str(row[id_column]).strip() == record_id]
+        if len(matches) != 1:
+            raise OnboardingEditConflict("No se encontró una ficha única. Recarga la página.")
+        number, row = matches[0]
+        record = dict(zip(headers, row + [""] * max(0, len(headers) - len(row))))
+        source = OnboardingSource.from_sheet_record(record)
+        if source.email != owner_email.strip().casefold():
+            raise PermissionError("La ficha ya no pertenece a esta cuenta")
+        current = str(record.get(field) or "").strip()
+        value = value.strip()
+        if current == value:
+            return source
+        if current != before:
+            raise OnboardingEditConflict("Otra persona cambió este dato. Recarga la ficha antes de guardar.")
+        candidate = OnboardingSource.from_sheet_record({**record, field: value})
+        if candidate.email != source.email:
+            raise PermissionError("El correo de acceso se gestiona con la administración")
+        cell = f"{table}!{_column_letter(column + 1)}{number}"
+        self._update_raw(cell, [[value]])
+        self._read_cache = None
+        persisted = self._get(cell)
+        if not persisted or not persisted[0]:
+            actual = ""
+        else:
+            actual = str(persisted[0][0])
+        if actual != value:
+            raise RuntimeError("No se pudo confirmar el dato guardado. Recarga la ficha antes de repetir.")
+        record[field] = value
+        return OnboardingSource.from_sheet_record(record)
+
+    def _update_raw(self, a1_range: str, values: list[list]) -> None:
+        """Store client text literally: leading '=' must never become a formula."""
+        response = self._session().put(
+            f"{self._base}/{quote(a1_range, safe='')}",
+            params={"valueInputOption": "RAW"},
+            json={"range": a1_range, "majorDimension": "ROWS", "values": values}, timeout=30,
+        )
+        response.raise_for_status()
 
     def update_short_onboarding_profile(self, record_id: str, profile: dict[str, str]) -> bool:
         """Update only allowlisted profile cells of a short signup, never an existing full form."""

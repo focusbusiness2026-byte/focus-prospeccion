@@ -9,6 +9,8 @@
   let stateTimer = null, stateChecks = 0;
   let historyOpen = false, resetOpen = false, editIndex = null, revisionRequest = null;
   let profileHash = '', legacyProfileHash = '', intakeFields = new Map();
+  let intakeEditing = false;
+  let intakeSections = [];
   let reanalysisRequest = null, shownCheckpoint = '';
   let researchAvailable = false;
   let job = null, jobTimer = null;
@@ -133,12 +135,16 @@
   }
 
   function showIntake(intake) {
+    intakeSections = intake;
     const opened = new Set([...$('#guide-intake').querySelectorAll('details[open]')].map((group) => group.dataset.group));
     intakeFields = new Map(intake.flatMap((group) => group.fields.map((field) => [field.label, field])));
+    $('#guide-edit-profile').hidden = ![...intakeFields.values()].some(field => field.editable);
+    $('#guide-edit-profile').textContent = intakeEditing ? 'Terminar edición' : 'Editar ficha';
+    $('#guide-edit-profile').setAttribute('aria-pressed', String(intakeEditing));
     $('#guide-intake').innerHTML = intake.map((section) =>
       '<details data-group="' + esc(section.title) + '"' + (opened.has(section.title) ? ' open' : '') +
       '><summary>' + esc(section.title) + '</summary><dl>' + section.fields.map(({label, value, editable}) =>
-        '<div class="guide-field"><dt><span>' + esc(label) + '</span>' + (editable ?
+        '<div class="guide-field"><dt><span>' + esc(label) + '</span>' + (editable && intakeEditing ?
           '<button type="button" data-intake-field="' + esc(label) + '" aria-label="Editar ' + esc(label) + '">Editar</button>' : '') +
           '</dt><dd class="' + (value ? '' : 'muted') + '">' + esc(value || 'Sin responder') + '</dd></div>'
       ).join('') + '</dl></details>').join('');
@@ -435,29 +441,62 @@
     }, 'Reanalizando el perfil y todas tus respuestas…', true);
   }
   $('#guide-reanalyse').onclick = () => reanalyse(session.state === 'checkpoint' ? $('#guide-additional').value.trim() : null);
+  $('#guide-edit-profile').onclick = () => {
+    if (busy) return;
+    if ($('#guide-intake form')) {
+      liveText('#guide-intake-status', 'Guarda o cancela el campo abierto antes de terminar la edición.');
+      $('#guide-intake-status').hidden = false;
+      return;
+    }
+    intakeEditing = !intakeEditing;
+    showIntake(intakeSections);
+  };
   $('#guide-intake').onclick = (event) => {
     const button = event.target.closest('[data-intake-field]');
     if (!button || busy) return;
     const field = intakeFields.get(button.dataset.intakeField);
-    $('#guide-intake form')?.remove();
+    if (!field?.editable) return;
+    if ($('#guide-intake form')) {
+      liveText('#guide-intake-status', 'Guarda o cancela el campo abierto antes de editar otro.');
+      $('#guide-intake-status').hidden = false;
+      return;
+    }
     const form = document.createElement('form');
-    form.innerHTML = '<label>Editar ' + esc(field.label) + '<textarea maxlength="4000" rows="2"></textarea></label>' +
-      '<div class="actions"><button class="primary" type="submit">Guardar</button><button type="button">Cancelar</button></div>';
+    form.innerHTML = '<label>Editar ' + esc(field.label) + '<textarea maxlength="50000" rows="4"></textarea></label>' +
+      '<p class="muted small">Se guardará este dato en tu ficha de Onboarding. Puedes separar varias respuestas con comas o saltos de línea.</p>' +
+      '<div class="actions"><button class="primary" type="submit">Guardar en mi ficha</button><button type="button">Cancelar</button></div><p role="status" data-intake-save></p>';
     const input = form.querySelector('textarea');
     input.value = field.value;
-    form.querySelector('[type="button"]').onclick = () => {form.remove(); button.focus();};
-    form.onsubmit = (submitEvent) => {
+    form.querySelector('[type="button"]').onclick = () => {form.remove(); button.focus({preventScroll:true});};
+    form.onsubmit = async (submitEvent) => {
       submitEvent.preventDefault();
-      if (input.value.trim() === field.value) { form.remove(); button.focus(); return; }
-      work(async () => {
+      if (busy) return;
+      if (input.value.trim() === field.value) { form.remove(); button.focus({preventScroll:true}); return; }
+      const top = window.scrollY, note = form.querySelector('[data-intake-save]');
+      busy = true;
+      input.disabled = true;
+      form.querySelectorAll('button').forEach(item => {item.disabled = true;});
+      note.textContent = 'Guardando en tu ficha…';
+      try {
         const result = await api('/intake', 'PATCH', {field:field.label, before:field.value, value:input.value});
+        busy = false;
         updateIntakeView(result);
-        liveText('#guide-intake-status', 'Campo guardado.' + (session ? ' Puedes volver a analizar el perfil.' : ''));
+        liveText('#guide-intake-status', 'Guardado en Google Sheets.' + (session ? ' Vuelve a analizar el perfil para revisar la búsqueda con estos datos.' : ''));
         $('#guide-intake-status').hidden = false;
-      }, 'Guardando el campo de onboarding…');
+        render();
+        [...$('#guide-intake').querySelectorAll('[data-intake-field]')].find(item => item.dataset.intakeField === field.label)?.focus({preventScroll:true});
+      } catch (error) {
+        note.textContent = error.message;
+      } finally {
+        busy = false;
+        input.disabled = false;
+        form.querySelectorAll('button').forEach(item => {item.disabled = false;});
+        window.scrollTo({top, behavior:'instant'});
+        applyPortalScope();
+      }
     };
     button.closest('.guide-field').append(form);
-    input.focus();
+    input.focus({preventScroll:true});
   };
   $('#guide-start').onclick = $('#guide-reset-confirm').onclick = newSession;
   $('#guide-new').onclick = () => {
@@ -569,6 +608,7 @@
     tenant = account?.id || '';
     accountSelect.value = tenant;
     session = null; startId = answerRequest = null; aiReady = intakeLoaded = false;
+    intakeEditing = false;
     historyOpen = resetOpen = false; editIndex = null; saved.clear();
     clearTimeout(jobTimer); job = timing = null;
     liveLeadIds.clear(); jobFailures = 0; jobDisconnected = false;
