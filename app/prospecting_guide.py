@@ -59,7 +59,7 @@ INTAKE_SECTIONS = (
             'Color marca', 'Color corporativo primario', 'Color corporativo secundario',
             'Tercer color corporativo', 'Logo URL', 'Tipografía títulos', 'Tipografía textos')),
 )
-INTAKE_EDITABLE = {key for _, keys in INTAKE_SECTIONS for key in keys} - {'Email responsable', 'Email corporativo'}
+INTAKE_EDITABLE = {key for _, keys in INTAKE_SECTIONS for key in keys} - {'Email responsable'}
 BUSINESS_CONTEXT_FIELDS = (
     'Objetivo campaña', 'Conversión campaña', 'Público campaña', 'Destino campaña',
     'Criterio de cualificación', 'Regiones objetivo', 'Ticket medio', 'Modelo de precio',

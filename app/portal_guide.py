@@ -21,7 +21,7 @@ from app.prospecting_guide import (
     review_feedback,
 )
 from app.prospecting_guide_api import guide_router
-from app.sheet_store import SheetStore
+from app.sheet_store import SheetStore, OnboardingEditConflict
 
 
 GUIDE_TAB = "Prospeccion Guiada"
@@ -146,7 +146,36 @@ def guide_profile(tenant, identity):
 
 def intake(tenant, identity):
     source = source_for(tenant, identity)
-    return profile(source), guide_intake(source, editable=False)
+    return profile(source), editable_intake(source)
+
+
+def editable_intake(source):
+    sections = guide_intake(source)
+    for section in sections:
+        for field in section['fields']:
+            field['editable'] = field['editable'] and field['label'] in source.raw_form
+            if field['label'] == 'Email corporativo' and not source.raw_form.get('Email responsable'):
+                field['editable'] = False
+    return sections
+
+
+def edit_intake(tenant, identity, field, before, value):
+    from app.main import _PORTAL_SHEETS_LOCK
+
+    with _PORTAL_SHEETS_LOCK:
+        store = SheetStore(get_settings())
+        source = source_for(tenant, identity, store)
+        try:
+            updated = store.update_onboarding_field(tenant, field, before, value, owner_email=source.email)
+        except PermissionError as error:
+            raise HTTPException(403, str(error)) from None
+        except OnboardingEditConflict as error:
+            raise HTTPException(409, str(error)) from None
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from None
+        except Exception:
+            raise HTTPException(503, 'No se pudo confirmar el guardado. Recarga la ficha antes de repetir.') from None
+        return profile(updated), editable_intake(updated)
 
 
 def feedback(tenant, identity):
@@ -192,4 +221,4 @@ def job(tenant, identity):
     return result
 
 
-router = guide_router(service, require_identity, guide_profile, save, feedback, intake, research, job)
+router = guide_router(service, require_identity, guide_profile, save, feedback, intake, research, job, edit_intake)

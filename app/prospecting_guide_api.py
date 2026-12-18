@@ -52,13 +52,21 @@ class Apply(Launch):
     confirmed: bool
 
 
+class IntakeEdit(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    field: str = Field(min_length=1, max_length=120)
+    before: str = Field(max_length=50000)
+    value: str = Field(max_length=50000)
+
+
 def profile_view(profile, intake):
     legacy = {key: value for key, value in profile.items() if key != 'business_context'}
     return {'profile': profile, 'intake': intake, 'profile_hash': fingerprint(profile),
         'legacy_profile_hash': fingerprint(legacy)}
 
 
-def guide_router(get_service, identity_dependency, scope, save_for, feedback_for, intake_for, run_for, job_for):
+def guide_router(get_service, identity_dependency, scope, save_for, feedback_for, intake_for, run_for, job_for,
+                 edit_intake_for=None):
     router = APIRouter()
 
     def run(fn, *args, **kwargs):
@@ -83,6 +91,14 @@ def guide_router(get_service, identity_dependency, scope, save_for, feedback_for
     @router.get('/api/intelligence/{tenant}/guide/job')
     def current_job(tenant: str, identity=Depends(identity_dependency)):
         return run(job_for, tenant, identity)
+
+    @router.patch('/api/intelligence/{tenant}/guide/intake')
+    def edit_intake(tenant: str, payload: IntakeEdit, request: Request, identity=Depends(identity_dependency)):
+        validate_csrf(request)
+        if edit_intake_for is None:
+            raise HTTPException(405, 'La edición no está disponible en este entorno')
+        profile, intake = edit_intake_for(tenant, identity, payload.field, payload.before, payload.value)
+        return profile_view(profile, intake)
 
     @router.post('/api/intelligence/{tenant}/guide/sessions')
     def start(tenant: str, payload: Start, request: Request, identity=Depends(identity_dependency)):
