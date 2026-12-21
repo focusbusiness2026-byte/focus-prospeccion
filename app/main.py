@@ -44,6 +44,7 @@ from app.gemini_suggestions import (
     GeminiSuggestionsTimeout,
 )
 from app.keepalive import render_keepalive_loop, render_keepalive_ready
+from app.json_stream import snapshot_json_response
 from app.lead_reviews import (
     ADMIN_DECISIONS,
     CLIENT_DECISIONS,
@@ -1060,7 +1061,7 @@ def portal_dashboard(
             "result_ref": "",
         }
     global_metrics = store.global_metrics() if is_admin and not requested_scope else None
-    return {
+    return snapshot_json_response({
         "user": {
             "email": requested_scope or identity.email,
             "role": "Cliente registrado" if requested_scope and not scoped_access else selected_access.role,
@@ -1089,7 +1090,7 @@ def portal_dashboard(
         },
         "automation_engine_enabled": settings.auto_research_enabled,
         "approval_policy": {"admin_review_required": settings.lead_admin_review_required},
-    }
+    })
 
 
 @app.get("/api/onboarding-sources/{record_id}")
