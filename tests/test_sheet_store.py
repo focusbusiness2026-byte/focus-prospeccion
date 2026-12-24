@@ -254,6 +254,9 @@ def test_inactive_or_missing_email_is_rejected():
 
 
 class ProspectStore(SheetStore):
+    def _iter_values(self, a1_range):
+        yield from self._get(a1_range)
+
     def __init__(self):
         super().__init__(Settings(google_sheet_id="sheet", google_service_account_json="{}"))
         self.prospects = [

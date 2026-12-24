@@ -45,6 +45,7 @@ from app.gemini_suggestions import (
 )
 from app.keepalive import render_keepalive_loop, render_keepalive_ready
 from app.json_stream import snapshot_json_response
+from app.snapshot_capacity import SnapshotCapacityMiddleware
 from app.lead_reviews import (
     ADMIN_DECISIONS,
     CLIENT_DECISIONS,
@@ -826,6 +827,7 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Focus Prospeccion", version="0.3.0", lifespan=lifespan)
+app.add_middleware(SnapshotCapacityMiddleware)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
 

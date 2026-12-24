@@ -24,6 +24,9 @@ def column_index(letters):
 
 
 class GrowingSheet(SheetStore):
+    def _iter_values(self, a1_range):
+        yield from self._get(a1_range)
+
     def __init__(self):
         super().__init__(Settings(google_sheet_id="local-only", google_service_account_json="{}"))
         self.tabs = {"Prospeccion": [copy.deepcopy(PROSPECT_HEADERS)]}

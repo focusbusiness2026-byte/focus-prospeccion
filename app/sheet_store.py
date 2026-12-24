@@ -5,6 +5,8 @@ import threading
 import time
 import unicodedata
 import uuid
+from collections import deque
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from urllib.parse import quote
@@ -12,6 +14,7 @@ from urllib.parse import quote
 from google.auth.transport.requests import AuthorizedSession
 from google.oauth2.service_account import Credentials
 from requests import HTTPError, RequestException
+import ijson
 
 from app.config import Settings, get_settings
 from app.lead_reviews import is_admin_role
@@ -184,31 +187,69 @@ class SheetStore:
     def _spreadsheet_base(self) -> str:
         return f"https://sheets.googleapis.com/v4/spreadsheets/{self.settings.google_sheet_id}"
 
+    @contextmanager
+    def _response(self, method: str, url: str, **kwargs):
+        """Close both the data transport and google-auth's refresh transport.
+
+        No cross-request session/cache is introduced. Writes retain the same
+        single-call semantics, including no retry of ambiguous appends.
+        """
+        session = self._session()
+        try:
+            response = getattr(session, method)(url, **kwargs)
+            try:
+                yield response
+            finally:
+                close = getattr(response, "close", None)
+                if close:
+                    # Cleanup must not turn an acknowledged append into a
+                    # reported failure and encourage a duplicate retry.
+                    with suppress(Exception):
+                        close()
+        finally:
+            close = getattr(session, "close", None)
+            if close:
+                with suppress(Exception):
+                    close()
+
     def _get(self, a1_range: str) -> list[list]:
         if self._read_cache is not None and a1_range in self._read_cache:
             return self._read_cache[a1_range]
-        session = self._session()
         for attempt in range(3):
-            response = session.get(f"{self._base}/{quote(a1_range, safe='')}", timeout=30)
-            if response.status_code == 429 and attempt < 2:
-                time.sleep(1.5 * (2 ** attempt))
-                continue
-            response.raise_for_status()
-            rows = response.json().get("values") or []
-            if self._read_cache is not None:
-                self._read_cache[a1_range] = rows
-            return rows
+            with self._response("get", f"{self._base}/{quote(a1_range, safe='')}", timeout=30) as response:
+                if response.status_code != 429 or attempt == 2:
+                    response.raise_for_status()
+                    rows = response.json().get("values") or []
+                    if self._read_cache is not None:
+                        self._read_cache[a1_range] = rows
+                    return rows
+            time.sleep(1.5 * (2 ** attempt))
         raise RuntimeError("No se pudo leer Google Sheets")
 
+    def _iter_values(self, a1_range: str):
+        """Decode rows from the HTTPS body without retaining the whole table.
+
+        Deliberately bypass the request-local raw-row cache for large reports.
+        A broken/invalid stream fails the snapshot; it is never retried midway
+        or returned as if it were a complete table.
+        """
+        for attempt in range(3):
+            with self._response("get", f"{self._base}/{quote(a1_range, safe='')}", timeout=30, stream=True) as response:
+                if response.status_code != 429 or attempt == 2:
+                    response.raise_for_status()
+                    response.raw.decode_content = True
+                    yield from ijson.items(response.raw, "values.item", use_float=True)
+                    return
+            time.sleep(1.5 * (2 ** attempt))
+
     def _update(self, a1_range: str, values: list[list]) -> None:
-        session = self._session()
-        response = session.put(
+        with self._response("put",
             f"{self._base}/{quote(a1_range, safe='')}",
             params={"valueInputOption": "USER_ENTERED"},
             json={"range": a1_range, "majorDimension": "ROWS", "values": values},
             timeout=30,
-        )
-        response.raise_for_status()
+        ) as response:
+            response.raise_for_status()
 
     def _retry_status_write(self, operation) -> None:
         """Retry only the idempotent cell update used by a Kanban status move.
@@ -229,33 +270,30 @@ class SheetStore:
                 time.sleep(STATUS_WRITE_RETRY_DELAY_SECONDS * (2 ** attempt))
 
     def _append(self, a1_range: str, values: list[list]) -> None:
-        session = self._session()
-        response = session.post(
+        with self._response("post",
             f"{self._base}/{quote(a1_range, safe='')}:append",
             params={"valueInputOption": "USER_ENTERED", "insertDataOption": "INSERT_ROWS"},
             json={"majorDimension": "ROWS", "values": values},
             timeout=30,
-        )
-        response.raise_for_status()
+        ) as response:
+            response.raise_for_status()
 
     def _sheet_properties(self) -> list[dict]:
-        session = self._session()
-        response = session.get(
+        with self._response("get",
             self._spreadsheet_base,
             params={"fields": "sheets.properties(sheetId,title,gridProperties(columnCount,rowCount))"},
             timeout=30,
-        )
-        response.raise_for_status()
-        return [item.get("properties", {}) for item in response.json().get("sheets", [])]
+        ) as response:
+            response.raise_for_status()
+            return [item.get("properties", {}) for item in response.json().get("sheets", [])]
 
     def _batch_update(self, requests: list[dict]) -> None:
-        session = self._session()
-        response = session.post(
+        with self._response("post",
             f"{self._spreadsheet_base}:batchUpdate",
             json={"requests": requests},
             timeout=30,
-        )
-        response.raise_for_status()
+        ) as response:
+            response.raise_for_status()
 
     def _ensure_sheet_capacity(self, tab: str, minimum_columns: int) -> None:
         properties = next((item for item in self._sheet_properties() if item.get("title") == tab), None)
@@ -1282,11 +1320,18 @@ class SheetStore:
 
     def recent_prospects(self, email: str | None, limit: int = 50) -> list[dict]:
         # Sheets appends keep growing; filter the complete table before limiting a client.
-        rows = self._get(f"'{self.settings.google_sheet_tab}'!A2:AT")
-        if email:
-            normalized = email.strip().lower()
-            rows = [row for row in rows if len(row) > 1 and str(row[1]).strip().lower() == normalized]
-        return [self._prospect_from_row(row) for row in reversed(rows[-limit:])]
+        normalized = email.strip().lower() if email else None
+        rows = deque(maxlen=limit or None)
+        for row in self._iter_values(f"'{self.settings.google_sheet_tab}'!A2:AT"):
+            if normalized and (len(row) < 2 or str(row[1]).strip().lower() != normalized):
+                continue
+            rows.append(row)
+        # Convert only the retained scope; release each raw row as its JSON
+        # dossier becomes a dict. No other client's dossiers enter a cache.
+        output = []
+        while rows:
+            output.append(self._prospect_from_row(rows.pop()))
+        return output
 
     def get_prospect(self, execution_id: str, email: str | None = None) -> dict | None:
         normalized_id = execution_id.strip()
@@ -1362,38 +1407,42 @@ class SheetStore:
             if not execution_id or execution_id in seen_execution_ids:
                 continue
             seen_execution_ids.add(execution_id)
-            output.append(
-                {
-                    "execution_id": execution_id,
-                    "created_at": padded[1],
-                    "email": padded[2],
-                    "company": padded[3],
-                    "website": padded[4],
-                    "status": padded[5],
-                    "model": padded[6],
-                    "prompt_tokens": self._int(padded[7]),
-                    "output_tokens": self._int(padded[8]),
-                    "total_tokens": self._int(padded[9]),
-                    "error": padded[10],
-                    "onboarding_id": padded[11],
-                    "productora": padded[12],
-                    "web_search_calls": self._int(padded[13]),
-                    "web_search_call_limit": self._int(padded[14], 5),
-                    "search_queries": self._json_list(padded[15]),
-                    "research_sources": self._json_list(padded[16]),
-                    "no_prospect_reason": padded[17],
-                    "research_summary": padded[18],
-                    "search_configuration": self._json_object(padded[19]),
-                    "adjustments": self._json_object(padded[20]),
-                    "research_provider": padded[21] or "OpenAI Responses API + web_search",
-                    "search_trace": self._json_list(padded[22]),
-                    "duplicates_discarded": self._int(padded[23]),
-                    "actor_email": str(padded[24]).strip().lower(),
-                    "actor_role": str(padded[25]).strip(),
-                    "execution_origin": str(padded[26]).strip() or "manual",
-                }
-            )
+            output.append(self._execution_from_row(padded))
         return output
+
+    @classmethod
+    def _execution_from_row(cls, row: list) -> dict:
+        padded = row + [""] * (27 - len(row))
+        execution_id = str(padded[0]).strip()
+        return {
+            "execution_id": execution_id,
+            "created_at": padded[1],
+            "email": padded[2],
+            "company": padded[3],
+            "website": padded[4],
+            "status": padded[5],
+            "model": padded[6],
+            "prompt_tokens": cls._int(padded[7]),
+            "output_tokens": cls._int(padded[8]),
+            "total_tokens": cls._int(padded[9]),
+            "error": padded[10],
+            "onboarding_id": padded[11],
+            "productora": padded[12],
+            "web_search_calls": cls._int(padded[13]),
+            "web_search_call_limit": cls._int(padded[14], 5),
+            "search_queries": cls._json_list(padded[15]),
+            "research_sources": cls._json_list(padded[16]),
+            "no_prospect_reason": padded[17],
+            "research_summary": padded[18],
+            "search_configuration": cls._json_object(padded[19]),
+            "adjustments": cls._json_object(padded[20]),
+            "research_provider": padded[21] or "OpenAI Responses API + web_search",
+            "search_trace": cls._json_list(padded[22]),
+            "duplicates_discarded": cls._int(padded[23]),
+            "actor_email": str(padded[24]).strip().lower(),
+            "actor_role": str(padded[25]).strip(),
+            "execution_origin": str(padded[26]).strip() or "manual",
+        }
 
     def prospect_metrics(self, email: str | None) -> dict:
         rows = self._get(f"'{self.settings.google_sheet_tab}'!A2:Y")
@@ -1473,10 +1522,18 @@ class SheetStore:
         raise LookupError("No se encontro el lead solicitado")
 
     def latest_execution_for_onboarding(self, onboarding_id: str) -> dict | None:
-        return next(
-            (item for item in self.recent_executions(None, limit=1000) if item["onboarding_id"] == onboarding_id),
-            None,
-        )
+        # Source cards need one execution, not 1,000 decoded traces per card.
+        # Preserve the last-1,000 boundary and global execution-ID deduplication.
+        rows = self._get(f"'{self.settings.google_executions_tab}'!A2:AA1000")
+        seen = set()
+        for row in reversed(rows[-1000:]):
+            key = str(row[0]).strip() if row else ""
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            if (row[11] if len(row) > 11 else "") == onboarding_id:
+                return self._execution_from_row(row)
+        return None
 
     def existing_prospect_keys(self, onboarding_id: str) -> set[str]:
         from app.dedupe import company_dedupe_key
